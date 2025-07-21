@@ -35,11 +35,7 @@ export class Koordinates {
     const json = (await response.json()) as T | ErrorResponse;
 
     if (typeof json === 'object' && json && 'errors' in json) {
-      throw new Error(
-        json.errors.detail ||
-          json.errors.items?.join(', ') ||
-          JSON.stringify(json.errors),
-      );
+      throw new Error(json.errors.detail || JSON.stringify(json.errors));
     }
 
     return json;
@@ -55,7 +51,7 @@ export class Koordinates {
             item: `${this.#host}${Koordinates.#API_PREFIX}/layers/${layerId}/`,
           },
         ],
-        formats: { vector: 'text/csv' },
+        formats: { vector: 'text/csv', table: 'text/csv' },
       }),
     });
   }
