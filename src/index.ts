@@ -1,6 +1,8 @@
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, promises as fs } from 'node:fs';
 import { Readable, promises } from 'node:stream';
+import { parse } from 'node:path';
 import tempfile from 'tempfile';
+import Unzip from 'adm-zip';
 
 type ErrorResponse = {
   errors: { items?: string[]; detail?: string };
@@ -82,6 +84,77 @@ export class Koordinates {
     await promises.finished(Readable.fromWeb(response.body!).pipe(fileStream));
 
     return tempFile;
+  }
+
+  /**
+   * - calls {@link listExports} to find the most recent valid export
+   * - calls {@link downloadExport} to download the zip
+   * - unzips it
+   * - keeps only the CSV file
+   */
+  async downloadAndExtractCSV({
+    layerNameSubstr,
+    outputFile,
+  }: {
+    layerNameSubstr: string;
+    outputFile: string;
+  }) {
+    console.info('Starting download…');
+
+    const allExports = await this.listExports();
+    const recentExports = allExports
+      .filter(
+        (item) =>
+          item.created_at &&
+          item.state !== 'gone' &&
+          item.state !== 'cancelled' &&
+          item.name.includes(layerNameSubstr),
+      )
+      .sort((a, b) => +new Date(b.created_at!) - +new Date(a.created_at!));
+
+    const mostRecent = recentExports[0];
+    if (!mostRecent) {
+      throw new Error('No recent exports found.');
+    }
+
+    console.info(
+      `\tMost recent export is #${mostRecent.id}, created at ${mostRecent.created_at}`,
+    );
+
+    if (!mostRecent.download_url) {
+      throw new Error('Export has no download_url yet');
+    }
+
+    console.info(`\tDownloading from ${mostRecent.download_url} …`);
+
+    const tempFilePath = await this.downloadExport(mostRecent.download_url);
+    console.info(`\tSaved to ${tempFilePath}`);
+
+    const zip = new Unzip(tempFilePath);
+    const zipEntries = zip.getEntries();
+
+    const csvFile = zipEntries.find((file) => file.entryName.endsWith('.csv'));
+
+    if (!csvFile) {
+      throw new Error('No csv file in zip');
+    }
+
+    console.info(`\tExtracting ${csvFile.entryName}…`);
+
+    const { base, dir } = parse(outputFile);
+    zip.extractEntryTo(
+      csvFile.entryName,
+      dir,
+      /* maintainEntryPath */ false,
+      /* overwrite */ true,
+      /* keepOriginalPermission */ undefined,
+      base,
+    );
+
+    console.info('\tDeleting temp file…');
+    await fs.rm(tempFilePath, { force: true });
+
+    console.info('\tDone!');
   }
 }
 
